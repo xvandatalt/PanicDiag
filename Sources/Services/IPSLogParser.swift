@@ -229,7 +229,9 @@ public struct IPSLogParser {
             #"uptime:\s*(\d+)\s*(?:s|sec|seconds)"#,
             #"Panicked task.*?\n.*?(\d+)\s+seconds"#,
             #"System Uptime in nanoseconds:\s*(\d+)"#,
-            #"uptime\s*=\s*(\d+)"#
+            #"uptime\s*=\s*(\d+)"#,
+            #"no successful checkins since load\s*\((\d+)\s*seconds ago\)"#,
+            #"total successful checkins since load\s*\((\d+)\s*seconds ago\)"#
         ]
         for (idx, pattern) in patterns.enumerated() {
             if let rawVal = regexFirstMatch(in: text, pattern: pattern), let num = Int64(rawVal) {
@@ -239,10 +241,16 @@ public struct IPSLogParser {
                 return Int(num)
             }
         }
-        // Check for "3 minutes" / "180 seconds" in watchdog lines
-        if let secStr = regexFirstMatch(in: text, pattern: #"total successful checkins.*?\((\d+)\s*seconds ago\)"#),
-           let sec = Int(secStr) {
-            return sec
+        // Fallback: Epoch Time Boot vs Calendar hex timestamps
+        if let bootHex = regexFirstMatch(in: text, pattern: #"Boot\s*:\s*0x([0-9a-fA-F]+)"#),
+           let calHex = regexFirstMatch(in: text, pattern: #"Calendar\s*:\s*0x([0-9a-fA-F]+)"#),
+           let bootSec = UInt64(bootHex, radix: 16),
+           let calSec = UInt64(calHex, radix: 16),
+           calSec >= bootSec {
+            let delta = calSec - bootSec
+            if delta < 60 * 60 * 24 * 365 {
+                return Int(delta)
+            }
         }
         return nil
     }
@@ -276,8 +284,8 @@ public struct IPSLogParser {
     private func extractWatchdogDaemon(from text: String) -> String? {
         let patterns = [
             #"no successful checkins from\s+([A-Za-z0-9._/-]+)"#,
-            #"service:\s*([A-Za-z0-9._-]+),\s*total successful checkins"#,
-            #"userspace watchdog timeout:[^\n]*?([A-Za-z0-9._-]+d)\b"#
+            #"service:\s*([A-Za-z0-9._-]+),\s*no successful checkins"#,
+            #"userspace watchdog timeout:[^\n]*?from\s+([A-Za-z0-9._/-]+)"#
         ]
         for pattern in patterns {
             if let match = regexFirstMatch(in: text, pattern: pattern) {

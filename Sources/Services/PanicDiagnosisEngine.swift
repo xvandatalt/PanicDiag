@@ -36,8 +36,17 @@ public struct PanicDiagnosisEngine {
         // 1. Evaluate Missing Sensor & 3-Minute Reboot patterns first (highest practical value)
         findings.append(contentsOf: diagnoseMissingSensors(log: log, corpus: corpus))
 
-        // 2. Evaluate comprehensive rule catalog
+        let hasMissingSensorFinding = findings.contains(where: { $0.code.hasPrefix("SENSOR_") })
+
+        // 2. Evaluate comprehensive rule catalog against the filtered panic-cause corpus only
         for rule in Self.rules {
+            // Do not emit generic userspace watchdog OS hang when a specific hardware sensor fault is already identified
+            if rule.code == "USERSPACE_WATCHDOG_OS" {
+                if hasMissingSensorFinding || (log.watchdogDaemon?.lowercased().contains("thermalmonitord") == true) {
+                    continue
+                }
+            }
+
             let matches = matchedTokens(for: rule.patterns, in: corpus)
             if !matches.isEmpty {
                 var confidence = rule.baseConfidence
@@ -241,10 +250,26 @@ public struct PanicDiagnosisEngine {
 
     private func diagnoseMissingSensors(log: ParsedDiagnosticLog, corpus: String) -> [DiagnosisFinding] {
         var result: [DiagnosisFinding] = []
-        let sensorText = (log.missingSensors.joined(separator: " ") + " " + log.panicString).lowercased()
+        let sensorTokens = Set(log.missingSensors.map { $0.lowercased() })
+        let lowerCorpus = corpus.lowercased()
+
+        func hasSensorToken(_ candidates: [String]) -> Bool {
+            for c in candidates {
+                let lc = c.lowercased()
+                if sensorTokens.contains(lc) {
+                    return true
+                }
+                // Only fall back to corpus search if the token is a named sensor (not a short hex prefix)
+                // or appears right after "missing sensor"
+                if !lc.hasPrefix("0x") && lowerCorpus.contains(lc) {
+                    return true
+                }
+            }
+            return false
+        }
 
         // Prs0 / Barometer / 0x800 -> Charging Port Flex
-        if sensorText.contains("prs0") || sensorText.contains("0x800") || sensorText.contains("barometer") {
+        if hasSensorToken(["prs0", "0x800", "barometer"]) {
             result.append(
                 DiagnosisFinding(
                     code: "SENSOR_PRS0_CHARGING_FLEX",
@@ -264,7 +289,7 @@ public struct PanicDiagnosisEngine {
                         LocalizedText(vi: "Chân socket cáp sạc trên mainboard (nếu thay cáp vẫn lỗi)", en: "Charging flex FPC connector / I2C line on logic board")
                     ],
                     recommendedActions: [
-                        LocalizedText(vi: "Thay thử cụm cáp sạc zin bóc máy (tránh cáp lô không có chip áp suất).", en: "Test with an OEM/original pull charging port flex (aftermarket flexes often lack the barometer IC)."),
+                        LocalizedText(vi: "Thử thay cụm cáp sạc zin bóc máy (tránh cáp lô không có chip áp suất).", en: "Test with an OEM/original pull charging port flex (aftermarket flexes often lack the barometer IC)."),
                         LocalizedText(vi: "Vệ sinh và kiểm tra kính hiển vi chân socket cáp sạc xem có gãy/oxy hóa do vào nước không.", en: "Inspect the charging flex FPC connector for liquid damage or bent pins.")
                     ],
                     matchedEvidence: matchedTokens(for: ["Prs0", "0x800", "barometer", "Missing sensor"], in: corpus)
@@ -273,7 +298,7 @@ public struct PanicDiagnosisEngine {
         }
 
         // mic1 -> Charging Port Flex
-        if sensorText.contains("mic1") || sensorText.contains("0x40000") {
+        if hasSensorToken(["mic1", "0x40000"]) {
             result.append(
                 DiagnosisFinding(
                     code: "SENSOR_MIC1_CHARGING_FLEX",
@@ -301,7 +326,7 @@ public struct PanicDiagnosisEngine {
         }
 
         // mic2 -> Power Button / Flash / Rear Mic Flex
-        if sensorText.contains("mic2") || sensorText.contains("0x20000") || sensorText.contains("0x100000") {
+        if hasSensorToken(["mic2", "0x20000", "0x100000"]) {
             result.append(
                 DiagnosisFinding(
                     code: "SENSOR_MIC2_POWER_FLEX",
@@ -329,7 +354,7 @@ public struct PanicDiagnosisEngine {
         }
 
         // TG0B / TG0V -> Battery Thermistor / Battery / Charging Port
-        if sensorText.contains("tg0b") || sensorText.contains("tg0v") {
+        if hasSensorToken(["tg0b", "tg0v"]) {
             result.append(
                 DiagnosisFinding(
                     code: "SENSOR_TG0B_BATTERY",
@@ -343,7 +368,7 @@ public struct PanicDiagnosisEngine {
                     ),
                     category: .batteryPower,
                     severity: .critical,
-                    confidence: 95,
+                    confidence: log.isThreeMinuteRebootPattern ? 96 : 93,
                     suspectedParts: [
                         LocalizedText(vi: "Pin (Battery) — ưu tiên kiểm tra đầu tiên", en: "Battery — inspect/swap first"),
                         LocalizedText(vi: "Chân socket Pin & đường dữ liệu SWI / Gas Gauge trên mainboard", en: "Battery FPC connector & SWI / Gas Gauge line on board"),
@@ -359,34 +384,31 @@ public struct PanicDiagnosisEngine {
         }
 
         // ALS / Prox / 0x400000 / 0x800000 -> Earpiece / Proximity / Face ID Flex
-        if sensorText.contains("als") || sensorText.contains("prox") || sensorText.contains("0x400000") || sensorText.contains("0x800000") {
-            if log.missingSensors.contains(where: { $0.lowercased().contains("als") || $0.lowercased().contains("prox") || $0.lowercased().contains("0x400000") || $0.lowercased().contains("0x800000") })
-                || sensorText.contains("missing sensor") {
-                result.append(
-                    DiagnosisFinding(
-                        code: "SENSOR_PROX_EARPIECE_FLEX",
-                        title: LocalizedText(
-                            vi: "Mất cảm biến tiệm cận / Ánh sáng (Cụm loa trong)",
-                            en: "Missing Proximity / Ambient Light Sensor (Earpiece Flex)"
-                        ),
-                        summary: LocalizedText(
-                            vi: "Cảm biến tiệm cận (Prox) hoặc ánh sáng (ALS) gắn trên cụm cáp loa trong / Face ID bị chập hoặc đứt mạch, thường do vào nước qua màng loa trên.",
-                            en: "Proximity (Prox) or Ambient Light Sensor (ALS) on the earpiece/Face ID flex is shorted or disconnected, often due to liquid entry through the top speaker mesh."
-                        ),
-                        category: .earpieceProximityFlex,
-                        severity: .high,
-                        confidence: 90,
-                        suspectedParts: [
-                            LocalizedText(vi: "Cụm cáp loa trong / Cảm biến tiệm cận (Earpiece / Prox Flex)", en: "Earpiece / Proximity / Flood Illuminator Flex"),
-                            LocalizedText(vi: "Đường I2C cảm biến trên mainboard", en: "Sensor I2C bus on logic board")
-                        ],
-                        recommendedActions: [
-                            LocalizedText(vi: "Rút thử cáp cụm loa trong ra và bật máy xem có hết tự khởi động lại không (lưu ý: tháo cụm này sẽ tạm mất Face ID khi test).", en: "Disconnect the earpiece/proximity flex to test if reboots stop (note: Face ID is temporarily disabled during this test).")
-                        ],
-                        matchedEvidence: matchedTokens(for: ["ALS", "Prox", "0x400000", "0x800000"], in: corpus)
-                    )
+        if hasSensorToken(["als", "prox", "0x400000", "0x800000"]) && lowerCorpus.contains("missing sensor") {
+            result.append(
+                DiagnosisFinding(
+                    code: "SENSOR_PROX_EARPIECE_FLEX",
+                    title: LocalizedText(
+                        vi: "Mất cảm biến tiệm cận / Ánh sáng (Cụm loa trong)",
+                        en: "Missing Proximity / Ambient Light Sensor (Earpiece Flex)"
+                    ),
+                    summary: LocalizedText(
+                        vi: "Cảm biến tiệm cận (Prox) hoặc ánh sáng (ALS) gắn trên cụm cáp loa trong / Face ID bị chập hoặc đứt mạch, thường do vào nước qua màng loa trên.",
+                        en: "Proximity (Prox) or Ambient Light Sensor (ALS) on the earpiece/Face ID flex is shorted or disconnected, often due to liquid entry through the top speaker mesh."
+                    ),
+                    category: .earpieceProximityFlex,
+                    severity: .high,
+                    confidence: 90,
+                    suspectedParts: [
+                        LocalizedText(vi: "Cụm cáp loa trong / Cảm biến tiệm cận (Earpiece / Prox Flex)", en: "Earpiece / Proximity / Flood Illuminator Flex"),
+                        LocalizedText(vi: "Đường I2C cảm biến trên mainboard", en: "Sensor I2C bus on logic board")
+                    ],
+                    recommendedActions: [
+                        LocalizedText(vi: "Rút thử cáp cụm loa trong ra và bật máy xem có hết tự khởi động lại không (lưu ý: tháo cụm này sẽ tạm mất Face ID khi test).", en: "Disconnect the earpiece/proximity flex to test if reboots stop (note: Face ID is temporarily disabled during this test).")
+                    ],
+                    matchedEvidence: matchedTokens(for: ["ALS", "Prox", "0x400000", "0x800000"], in: corpus)
                 )
-            }
+            )
         }
 
         return result
@@ -394,15 +416,81 @@ public struct PanicDiagnosisEngine {
 
     // MARK: - Helpers
 
+    /// Builds a clean diagnostic corpus containing ONLY the actual panic cause / reset reason,
+    /// stripping out healthy watchdog check-in lines, kernel thread lists (`processByPid`),
+    /// memory zone dumps, and stackshot boilerplate that otherwise cause false positives.
     private func buildSearchCorpus(from log: ParsedDiagnosticLog) -> String {
+        if log.kind == .resetCounter {
+            return [
+                log.resetReason ?? "",
+                log.panicString,
+                log.rawTextPreview
+            ].joined(separator: "\n")
+        }
+
+        let sourceText: String
+        if !log.panicString.isEmpty {
+            sourceText = extractPanicCauseSection(from: log.panicString)
+        } else {
+            sourceText = extractPanicCauseSection(from: log.rawTextPreview)
+        }
+
         return [
-            log.fileName,
-            log.panicString,
-            log.resetReason ?? "",
-            log.watchdogDaemon ?? "",
-            log.missingSensors.joined(separator: " "),
-            log.rawTextPreview
+            sourceText,
+            log.watchdogDaemon.map { "watchdog_culprit: \($0)" } ?? "",
+            log.missingSensors.isEmpty ? "" : "Missing sensor(s): \(log.missingSensors.joined(separator: " "))"
         ].joined(separator: "\n")
+    }
+
+    private func extractPanicCauseSection(from panicString: String) -> String {
+        let lines = panicString.components(separatedBy: .newlines)
+        var kept: [String] = []
+        var stopAtFooter = false
+
+        for rawLine in lines {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            let lower = trimmed.lowercased()
+
+            // Stop once we hit the standard diagnostic metadata / zone / thread dump footer
+            if lower.hasPrefix("debugger message:")
+                || lower.hasPrefix("zone info:")
+                || lower.hasPrefix("compressor info:")
+                || lower.hasPrefix("thread task pri")
+                || lower.hasPrefix("epoch time:")
+                || lower.hasPrefix("\"processbypid\"")
+                || lower.hasPrefix("\"memorystatus\"") {
+                stopAtFooter = true
+                continue
+            }
+
+            if stopAtFooter {
+                // Still keep explicit RTKit / SMC / AOP / DCP panic lines if they appear later
+                if lower.contains("panic(")
+                    || lower.contains("missing sensor")
+                    || lower.contains("smc panic")
+                    || lower.contains("aop panic")
+                    || lower.contains("dcp panic") {
+                    kept.append(trimmed)
+                }
+                continue
+            }
+
+            // Skip healthy userspace watchdog service check-in lines
+            // e.g. "service: mediaserverd, total successful checkins since load (180 seconds ago): 19, last successful checkin: 0 seconds ago"
+            if lower.hasPrefix("service:")
+                && lower.contains("total successful checkins")
+                && !lower.contains("no successful checkins")
+                && !lower.contains("not alive")
+                && !lower.contains("unhealthy") {
+                continue
+            }
+
+            if !trimmed.isEmpty {
+                kept.append(trimmed)
+            }
+        }
+
+        return kept.joined(separator: "\n")
     }
 
     private func matchedTokens(for patterns: [String], in corpus: String) -> [String] {
