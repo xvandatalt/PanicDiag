@@ -1,0 +1,88 @@
+name: Build PanicDiag IPA
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ "v*" ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-test:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Run Unit Tests on iOS Simulator
+        run: |
+          SIM_UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)
+          candidates = []
+          for runtime, devices in data.get("devices", {}).items():
+              if "iOS" in runtime:
+                  for d in devices:
+                      if d.get("isAvailable") and "iPhone" in d.get("name", ""):
+                          candidates.append((runtime, d["name"], d["udid"]))
+          candidates.sort(reverse=True)
+          print(candidates[0][2] if candidates else "")
+          ')
+          echo "Using Simulator UDID: ${SIM_UDID}"
+          if [ -n "${SIM_UDID}" ]; then
+            xcodebuild \
+              -project PanicDiag.xcodeproj \
+              -scheme PanicDiag \
+              -destination "id=${SIM_UDID}" \
+              CODE_SIGNING_ALLOWED=NO \
+              test
+          else
+            echo "No iOS Simulator found, skipping simulator test step."
+          fi
+
+      - name: Build iOS Release (.app)
+        run: |
+          xcodebuild \
+            -project PanicDiag.xcodeproj \
+            -scheme PanicDiag \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package standard IPA (no special entitlements)
+        run: |
+          rm -rf Payload PanicDiag.ipa
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/PanicDiag.app Payload/
+          codesign --force --deep --sign - Payload/PanicDiag.app || true
+          zip -qr PanicDiag.ipa Payload
+          ls -lh PanicDiag.ipa
+
+      - name: Upload PanicDiag.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PanicDiag-IPA
+          path: PanicDiag.ipa
+          retention-days: 30
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: PanicDiag.ipa
+          generate_release_notes: true

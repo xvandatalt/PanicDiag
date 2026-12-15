@@ -1,0 +1,110 @@
+name: PanicDiag
+options:
+  bundleIdPrefix: com.panicdiag
+  deploymentTarget:
+    iOS: "14.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "14.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ENABLE_BITCODE: "NO"
+    CODE_SIGN_IDENTITY: ""
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGNING_ALLOWED: "NO"
+    DEVELOPMENT_TEAM: ""
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+targets:
+  PanicDiag:
+    type: application
+    platform: iOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: Sources
+      - path: Resources/Assets.xcassets
+    info:
+      path: Resources/Info.plist
+      properties:
+        CFBundleDisplayName: PanicDiag
+        CFBundleShortVersionString: "1.0.0"
+        CFBundleVersion: "1"
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        LSSupportsOpeningDocumentsInPlace: true
+        UIFileSharingEnabled: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        "UISupportedInterfaceOrientations~ipad":
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: iOS Diagnostic Log (IPS)
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - com.apple.ips
+              - com.panicdiag.ips
+              - com.panicdiag.panic
+              - public.plain-text
+              - public.json
+              - public.log
+              - public.data
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.panicdiag.ips
+            UTTypeDescription: iOS Diagnostic IPS Log
+            UTTypeConformsTo:
+              - public.plain-text
+              - public.data
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - ips
+                - synced
+          - UTTypeIdentifier: com.panicdiag.panic
+            UTTypeDescription: iOS Kernel Panic Log
+            UTTypeConformsTo:
+              - public.plain-text
+              - public.data
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - panic
+                - log
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.panicdiag.app
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        INFOPLIST_FILE: Resources/Info.plist
+        GENERATE_INFOPLIST_FILE: "NO"
+    dependencies:
+      - sdk: UIKit.framework
+      - sdk: UniformTypeIdentifiers.framework
+
+  PanicDiagTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: Tests
+    dependencies:
+      - target: PanicDiag
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.panicdiag.tests
+        GENERATE_INFOPLIST_FILE: "YES"
+
+schemes:
+  PanicDiag:
+    build:
+      targets:
+        PanicDiag: all
+        PanicDiagTests: [test]
+    test:
+      targets:
+        - PanicDiagTests

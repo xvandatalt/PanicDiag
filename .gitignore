@@ -1,0 +1,20 @@
+# Xcode & build outputs
+*.xcodeproj/
+*.xcworkspace/
+build/
+DerivedData/
+Payload/
+*.ipa
+*.tipa
+*.dSYM.zip
+*.dSYM
+
+# Generated Info.plist if regenerated
+# (Keep Resources/Info.plist untracked or tracked as preferred; XcodeGen generates it)
+Resources/Info.plist
+
+# macOS & Windows
+.DS_Store
+Thumbs.db
+*.swp
+*~
