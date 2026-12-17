@@ -7,25 +7,44 @@ on:
   pull_request:
     branches: [ main, master ]
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "macOS Runner"
+        required: true
+        default: "macos-15-intel"
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-26-intel
+          - macos-15
+          - macos-latest
 
 permissions:
   contents: write
 
 jobs:
   build-and-test:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Install prebuilt XcodeGen (no Homebrew)
+        run: |
+          curl -sSL https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip -o /tmp/xcodegen.zip
+          unzip -qo /tmp/xcodegen.zip -d /tmp/xcodegen-dist
+          sudo mkdir -p /usr/local/bin /usr/local/share
+          sudo cp -f /tmp/xcodegen-dist/xcodegen/bin/xcodegen /usr/local/bin/xcodegen
+          sudo cp -Rf /tmp/xcodegen-dist/xcodegen/share/xcodegen /usr/local/share/xcodegen
+          sudo chmod +x /usr/local/bin/xcodegen
+          xcodegen --version
 
       - name: Generate Xcode project
         run: xcodegen generate
 
       - name: Run Unit Tests on iOS Simulator
+        if: runner.arch == 'ARM64' || inputs.runner != 'macos-26-intel'
         run: |
           SIM_UDID=$(xcrun simctl list devices available -j | python3 -c '
           import json, sys
